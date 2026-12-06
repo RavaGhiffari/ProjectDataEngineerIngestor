@@ -1,0 +1,20 @@
+services:
+  db:
+    image: timescale/timescaledb:latest-pg16
+    container_name: atmosfera-db
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-atmosfera}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-atmosfera_dev}
+      POSTGRES_DB: ${POSTGRES_DB:-atmosfera}
+    ports:
+      - "5467:5432"
+    volumes:
+      - atmosfera_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-atmosfera}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  atmosfera_pgdata:
