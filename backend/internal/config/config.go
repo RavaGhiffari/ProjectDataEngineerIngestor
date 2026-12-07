@@ -7,6 +7,9 @@ type Config struct {
 	DatabaseURL string
 	AdminUser   string
 	AdminPass   string
+	OpenAQKey   string
+	WAQIToken   string
+	IngestToken string // dipakai Airflow untuk memanggil POST /api/ingest/{source}
 }
 
 func get(k, def string) string {
@@ -22,5 +25,8 @@ func Load() Config {
 		DatabaseURL: get("DATABASE_URL", "postgres://atmosfera:atmosfera_dev@localhost:5467/atmosfera?sslmode=disable"),
 		AdminUser:   get("ADMIN_USER", "admin"),
 		AdminPass:   get("ADMIN_PASSWORD", ""),
+		OpenAQKey:   get("OPENAQ_API_KEY", ""),
+		WAQIToken:   get("WAQI_TOKEN", ""),
+		IngestToken: get("INGEST_TOKEN", ""),
 	}
 }

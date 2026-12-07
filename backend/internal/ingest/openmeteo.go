@@ -1,0 +1,106 @@
+package ingest
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"time"
+)
+
+// Titik grid Jakarta (Monas). Model CAMS 0,4 derajat, jadi ini mewakili satu sel grid.
+const (
+	jakartaLat = -6.1754
+	jakartaLon = 106.8272
+)
+
+var openMeteoParams = map[string]string{
+	"pm2_5":            "pm25",
+	"pm10":             "pm10",
+	"ozone":            "o3",
+	"nitrogen_dioxide": "no2",
+	"sulphur_dioxide":  "so2",
+	"carbon_monoxide":  "co",
+}
+
+type OpenMeteo struct{ BaseURL string }
+
+func NewOpenMeteo() *OpenMeteo {
+	return &OpenMeteo{BaseURL: "https://air-quality-api.open-meteo.com/v1/air-quality"}
+}
+
+func (o *OpenMeteo) ID() string { return "openmeteo" }
+
+func (o *OpenMeteo) Fetch(ctx context.Context, c *http.Client, pastDays int) ([]Response, error) {
+	if pastDays < 0 || pastDays > 92 {
+		return nil, fmt.Errorf("past_days harus 0..92, dapat %d", pastDays)
+	}
+	hourly := ""
+	for k := range openMeteoParams {
+		if hourly != "" {
+			hourly += ","
+		}
+		hourly += k
+	}
+	url := fmt.Sprintf("%s?latitude=%.4f&longitude=%.4f&hourly=%s&past_days=%d&forecast_days=1&timezone=GMT",
+		o.BaseURL, jakartaLat, jakartaLon, hourly, pastDays)
+	r, err := get(ctx, c, url, nil)
+	if err != nil {
+		return nil, err
+	}
+	return []Response{r}, nil
+}
+
+func (o *OpenMeteo) Normalize(resps []Response) ([]Observation, int, error) {
+	var obs []Observation
+	rejected := 0
+	now := time.Now().UTC()
+	for i, rp := range resps {
+		var doc struct {
+			Latitude  float64                    `json:"latitude"`
+			Longitude float64                    `json:"longitude"`
+			Hourly    map[string]json.RawMessage `json:"hourly"`
+		}
+		if err := json.Unmarshal(rp.Body, &doc); err != nil {
+			return nil, rejected, fmt.Errorf("skema tidak valid: %w", err)
+		}
+		var times []string
+		if err := json.Unmarshal(doc.Hourly["time"], &times); err != nil || len(times) == 0 {
+			return nil, rejected, fmt.Errorf("hourly.time hilang atau kosong")
+		}
+		st := Station{
+			ExternalID: fmt.Sprintf("grid_%.2f_%.2f", doc.Latitude, doc.Longitude),
+			Name:       "Open-Meteo CAMS grid Jakarta",
+			Lat:        doc.Latitude, Lon: doc.Longitude,
+		}
+		for apiName, param := range openMeteoParams {
+			raw, ok := doc.Hourly[apiName]
+			if !ok {
+				continue
+			}
+			var vals []*float64
+			if err := json.Unmarshal(raw, &vals); err != nil {
+				return nil, rejected, fmt.Errorf("hourly.%s: %w", apiName, err)
+			}
+			for j, t := range times {
+				if j >= len(vals) {
+					break
+				}
+				ts, err := time.Parse("2006-01-02T15:04", t)
+				if err != nil {
+					rejected++
+					continue
+				}
+				if ts.After(now) { // lewati jam prakiraan
+					continue
+				}
+				if vals[j] == nil {
+					rejected++
+					continue
+				}
+				obs = append(obs, Observation{TS: ts.UTC(), Station: st, Parameter: param, Value: *vals[j], Unit: "ug/m3", RawIndex: i})
+			}
+		}
+	}
+	return obs, rejected, nil
+}
