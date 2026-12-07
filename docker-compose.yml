@@ -16,5 +16,44 @@ services:
       timeout: 3s
       retries: 10
 
+  airflow-db:
+    image: postgres:16
+    container_name: atmosfera-airflow-db
+    environment:
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: airflow
+      POSTGRES_DB: airflow
+    volumes:
+      - airflow_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U airflow"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # UI: http://localhost:8090 (user admin, password dicetak di log: docker logs atmosfera-airflow)
+  airflow:
+    image: apache/airflow:2.10.5
+    container_name: atmosfera-airflow
+    command: standalone
+    depends_on:
+      airflow-db:
+        condition: service_healthy
+    environment:
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@airflow-db/airflow
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      ATMOSFERA_URL: http://host.docker.internal:8056
+      INGEST_TOKEN: ${INGEST_TOKEN:-dev-ingest-token}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "8090:8080"
+    volumes:
+      - ./airflow/dags:/opt/airflow/dags
+      - airflow_logs:/opt/airflow/logs
+
 volumes:
   atmosfera_pgdata:
+  airflow_pgdata:
+  airflow_logs:
