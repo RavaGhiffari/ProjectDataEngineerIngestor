@@ -105,15 +105,15 @@ func (o *OpenAQ) Fetch(ctx context.Context, c *http.Client, pastDays int) ([]Res
 
 var sensorRe = regexp.MustCompile(`/sensors/(\d+)/hours`)
 
-func (o *OpenAQ) Normalize(resps []Response) ([]Observation, int, error) {
+func (o *OpenAQ) Normalize(resps []Response) ([]Observation, []Reject, error) {
 	if len(resps) == 0 {
-		return nil, 0, fmt.Errorf("tidak ada respons")
+		return nil, nil, fmt.Errorf("tidak ada respons")
 	}
 	var locs struct {
 		Results []oaqLocation `json:"results"`
 	}
 	if err := json.Unmarshal(resps[0].Body, &locs); err != nil {
-		return nil, 0, fmt.Errorf("respons locations tidak valid: %w", err)
+		return nil, nil, fmt.Errorf("respons locations tidak valid: %w", err)
 	}
 	sensorStation := map[int64]Station{}
 	for _, l := range locs.Results {
@@ -123,7 +123,7 @@ func (o *OpenAQ) Normalize(resps []Response) ([]Observation, int, error) {
 		}
 	}
 	var obs []Observation
-	rejected := 0
+	var rejects []Reject
 	for i, rp := range resps[1:] {
 		m := sensorRe.FindStringSubmatch(rp.Endpoint)
 		if m == nil {
@@ -146,7 +146,7 @@ func (o *OpenAQ) Normalize(resps []Response) ([]Observation, int, error) {
 			} `json:"results"`
 		}
 		if err := json.Unmarshal(rp.Body, &doc); err != nil {
-			return nil, rejected, fmt.Errorf("skema tidak valid: %w", err)
+			return nil, rejects, fmt.Errorf("skema tidak valid: %w", err)
 		}
 		for _, r := range doc.Results {
 			p, ok := openAQParams[r.Parameter.Name]
@@ -154,12 +154,16 @@ func (o *OpenAQ) Normalize(resps []Response) ([]Observation, int, error) {
 				continue
 			}
 			if r.Value == nil || r.Period.From.UTC.IsZero() {
-				rejected++
+				reason := "null_value"
+				if r.Period.From.UTC.IsZero() {
+					reason = "invalid_timestamp"
+				}
+				rejects = append(rejects, Reject{RawIndex: i + 1, StationID: st.ExternalID, Parameter: p, TS: r.Period.From.UTC, Reason: reason})
 				continue
 			}
 			// ts = awal jam rata-rata (period.datetimeFrom)
 			obs = append(obs, Observation{TS: r.Period.From.UTC, Station: st, Parameter: p, Value: *r.Value, Unit: "ug/m3", RawIndex: i + 1})
 		}
 	}
-	return obs, rejected, nil
+	return obs, rejects, nil
 }

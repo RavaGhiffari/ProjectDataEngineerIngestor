@@ -58,9 +58,9 @@ var waqiParams = map[string]string{
 	"no2": "aqi_no2", "so2": "aqi_so2", "co": "aqi_co",
 }
 
-func (w *WAQI) Normalize(resps []Response) ([]Observation, int, error) {
+func (w *WAQI) Normalize(resps []Response) ([]Observation, []Reject, error) {
 	var obs []Observation
-	rejected := 0
+	var rejects []Reject
 	for i, rp := range resps {
 		if !strings.Contains(rp.Endpoint, "/feed/") {
 			continue // daftar stasiun, bukan data
@@ -70,10 +70,10 @@ func (w *WAQI) Normalize(resps []Response) ([]Observation, int, error) {
 			Data   json.RawMessage `json:"data"`
 		}
 		if err := json.Unmarshal(rp.Body, &doc); err != nil {
-			return nil, rejected, fmt.Errorf("skema tidak valid: %w", err)
+			return nil, rejects, fmt.Errorf("skema tidak valid: %w", err)
 		}
 		if doc.Status != "ok" {
-			rejected++ // stasiun ini gagal, jangan gagalkan semua
+			rejects = append(rejects, Reject{RawIndex: i, Reason: "station_error"}) // jangan gagalkan semua
 			continue
 		}
 		var d struct {
@@ -91,12 +91,12 @@ func (w *WAQI) Normalize(resps []Response) ([]Observation, int, error) {
 			} `json:"iaqi"`
 		}
 		if err := json.Unmarshal(doc.Data, &d); err != nil {
-			rejected++
+			rejects = append(rejects, Reject{RawIndex: i, Reason: "invalid_schema"})
 			continue
 		}
 		ts, err := time.Parse(time.RFC3339, d.Time.ISO)
 		if err != nil || len(d.City.Geo) != 2 {
-			rejected++
+			rejects = append(rejects, Reject{RawIndex: i, StationID: fmt.Sprint(d.IDX), Reason: "missing_time_or_location"})
 			continue
 		}
 		st := Station{ExternalID: fmt.Sprint(d.IDX), Name: d.City.Name, Lat: d.City.Geo[0], Lon: d.City.Geo[1]}
@@ -110,5 +110,5 @@ func (w *WAQI) Normalize(resps []Response) ([]Observation, int, error) {
 			obs = append(obs, Observation{TS: ts.UTC(), Station: st, Parameter: "aqi", Value: overall, Unit: "index", RawIndex: i})
 		}
 	}
-	return obs, rejected, nil
+	return obs, rejects, nil
 }

@@ -36,13 +36,21 @@ type Station struct {
 	Lat, Lon   float64
 }
 
-// Rejected adalah record yang tidak bisa dinormalisasi (mis. null); dihitung di run.
+// Reject adalah record yang tidak bisa dinormalisasi; disimpan di rejected_records.
+type Reject struct {
+	RawIndex  int
+	StationID string // external id, kosong bila tidak diketahui
+	Parameter string
+	TS        time.Time // nol bila tidak diketahui
+	Reason    string
+}
+
 type Adapter interface {
 	ID() string
 	// Fetch mengambil respons mentah. pastDays membatasi riwayat bila didukung.
 	Fetch(ctx context.Context, c *http.Client, pastDays int) ([]Response, error)
-	// Normalize mengubah respons mentah menjadi observasi; rejected = jumlah nilai yang dibuang.
-	Normalize(resps []Response) (obs []Observation, rejected int, err error)
+	// Normalize mengubah respons mentah menjadi observasi dan daftar record yang dibuang.
+	Normalize(resps []Response) (obs []Observation, rejects []Reject, err error)
 }
 
 type Result struct {
@@ -58,6 +66,8 @@ type Runner struct {
 	Pool     *pgxpool.Pool
 	Adapters map[string]Adapter
 	Client   *http.Client
+	// Validate dijalankan setelah observasi tersimpan (quality engine).
+	Validate func(context.Context) error
 }
 
 func NewRunner(pool *pgxpool.Pool, adapters ...Adapter) *Runner {
@@ -133,7 +143,8 @@ func (r *Runner) execute(ctx context.Context, a Adapter, runID int64, pastDays i
 		}
 	}
 
-	obs, rejected, err := a.Normalize(resps)
+	obs, rejects, err := a.Normalize(resps)
+	rejected := len(rejects)
 	if err != nil {
 		return 0, rejected, fmt.Errorf("normalize: %w", err)
 	}
@@ -154,16 +165,42 @@ func (r *Runner) execute(ctx context.Context, a Adapter, runID int64, pastDays i
 			ON CONFLICT DO NOTHING`, o.TS, sid, o.Parameter, o.Value, o.Unit, runID, rawIDs[o.RawIndex])
 	}
 	br := r.Pool.SendBatch(ctx, batch)
-	for range obs {
-		if _, err := br.Exec(); err != nil {
+	for _, o := range obs {
+		tag, err := br.Exec()
+		if err != nil {
 			br.Close()
 			return 0, rejected, fmt.Errorf("simpan observasi: %w", err)
+		}
+		if tag.RowsAffected() == 0 { // kunci sama muncul dua kali dalam satu run
+			rejects = append(rejects, Reject{RawIndex: o.RawIndex, StationID: o.Station.ExternalID, Parameter: o.Parameter, TS: o.TS, Reason: "duplicate_in_run"})
 		}
 	}
 	if err := br.Close(); err != nil {
 		return 0, rejected, err
 	}
+	rejected = len(rejects)
+	if err := r.saveRejects(ctx, a.ID(), runID, rawIDs, rejects); err != nil {
+		return len(obs), rejected, fmt.Errorf("simpan record ditolak: %w", err)
+	}
+	if r.Validate != nil {
+		if err := r.Validate(ctx); err != nil {
+			return len(obs), rejected, fmt.Errorf("validasi: %w", err)
+		}
+	}
 	return len(obs), rejected, nil
+}
+
+func (r *Runner) saveRejects(ctx context.Context, source string, runID int64, rawIDs []int64, rejects []Reject) error {
+	batch := &pgx.Batch{}
+	for _, x := range rejects {
+		var ts *time.Time
+		if !x.TS.IsZero() {
+			ts = &x.TS
+		}
+		batch.Queue(`INSERT INTO rejected_records(run_id, raw_id, source_id, station_external_id, parameter, ts, reason)
+			VALUES($1,$2,$3,NULLIF($4,''),NULLIF($5,''),$6,$7)`, runID, rawIDs[x.RawIndex], source, x.StationID, x.Parameter, ts, x.Reason)
+	}
+	return r.Pool.SendBatch(ctx, batch).Close()
 }
 
 func get(ctx context.Context, c *http.Client, url string, headers map[string]string) (Response, error) {

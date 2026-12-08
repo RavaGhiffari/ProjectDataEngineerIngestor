@@ -9,6 +9,7 @@ import (
 	"atmosfera/internal/config"
 	"atmosfera/internal/db"
 	"atmosfera/internal/ingest"
+	"atmosfera/internal/quality"
 )
 
 func main() {
@@ -25,6 +26,7 @@ func main() {
 	}
 
 	runner := ingest.NewRunner(pool, ingest.NewOpenMeteo(), ingest.NewOpenAQ(cfg.OpenAQKey), ingest.NewWAQI(cfg.WAQIToken))
+	runner.Validate = quality.NewEngine(pool).ValidatePending
 
 	log.Printf("Atmosfera backend listening on %s", cfg.HTTPAddr)
 	log.Fatal(http.ListenAndServe(cfg.HTTPAddr, api.NewRouter(pool, runner, cfg.IngestToken)))

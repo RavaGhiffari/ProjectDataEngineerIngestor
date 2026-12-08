@@ -51,9 +51,9 @@ func (o *OpenMeteo) Fetch(ctx context.Context, c *http.Client, pastDays int) ([]
 	return []Response{r}, nil
 }
 
-func (o *OpenMeteo) Normalize(resps []Response) ([]Observation, int, error) {
+func (o *OpenMeteo) Normalize(resps []Response) ([]Observation, []Reject, error) {
 	var obs []Observation
-	rejected := 0
+	var rejects []Reject
 	now := time.Now().UTC()
 	for i, rp := range resps {
 		var doc struct {
@@ -62,11 +62,11 @@ func (o *OpenMeteo) Normalize(resps []Response) ([]Observation, int, error) {
 			Hourly    map[string]json.RawMessage `json:"hourly"`
 		}
 		if err := json.Unmarshal(rp.Body, &doc); err != nil {
-			return nil, rejected, fmt.Errorf("skema tidak valid: %w", err)
+			return nil, rejects, fmt.Errorf("skema tidak valid: %w", err)
 		}
 		var times []string
 		if err := json.Unmarshal(doc.Hourly["time"], &times); err != nil || len(times) == 0 {
-			return nil, rejected, fmt.Errorf("hourly.time hilang atau kosong")
+			return nil, rejects, fmt.Errorf("hourly.time hilang atau kosong")
 		}
 		st := Station{
 			ExternalID: fmt.Sprintf("grid_%.2f_%.2f", doc.Latitude, doc.Longitude),
@@ -80,7 +80,7 @@ func (o *OpenMeteo) Normalize(resps []Response) ([]Observation, int, error) {
 			}
 			var vals []*float64
 			if err := json.Unmarshal(raw, &vals); err != nil {
-				return nil, rejected, fmt.Errorf("hourly.%s: %w", apiName, err)
+				return nil, rejects, fmt.Errorf("hourly.%s: %w", apiName, err)
 			}
 			for j, t := range times {
 				if j >= len(vals) {
@@ -88,19 +88,19 @@ func (o *OpenMeteo) Normalize(resps []Response) ([]Observation, int, error) {
 				}
 				ts, err := time.Parse("2006-01-02T15:04", t)
 				if err != nil {
-					rejected++
+					rejects = append(rejects, Reject{RawIndex: i, StationID: st.ExternalID, Parameter: param, Reason: "invalid_timestamp"})
 					continue
 				}
 				if ts.After(now) { // lewati jam prakiraan
 					continue
 				}
 				if vals[j] == nil {
-					rejected++
+					rejects = append(rejects, Reject{RawIndex: i, StationID: st.ExternalID, Parameter: param, TS: ts.UTC(), Reason: "null_value"})
 					continue
 				}
 				obs = append(obs, Observation{TS: ts.UTC(), Station: st, Parameter: param, Value: *vals[j], Unit: "ug/m3", RawIndex: i})
 			}
 		}
 	}
-	return obs, rejected, nil
+	return obs, rejects, nil
 }
