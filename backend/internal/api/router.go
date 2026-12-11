@@ -21,6 +21,7 @@ func NewRouter(pool *pgxpool.Pool, runner *ingest.Runner, ingestToken string) ht
 		writeJSON(w, map[string]string{"status": "ok"})
 	})
 	r.Get("/api/pipeline/runs", listRuns(pool))
+	r.Get("/api/quality/scores", listScores(pool))
 	r.Post("/api/ingest/{source}", ingestHandler(runner, ingestToken))
 	return r
 }
