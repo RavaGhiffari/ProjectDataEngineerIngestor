@@ -3,6 +3,7 @@ package ingest
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -117,7 +118,7 @@ func (r *Runner) execute(ctx context.Context, a Adapter, runID int64, pastDays i
 	backoff := time.Second
 	for attempt := 1; attempt <= 3; attempt++ {
 		resps, err = a.Fetch(ctx, r.Client, pastDays)
-		if err == nil {
+		if err == nil || isPermanent(err) {
 			break
 		}
 		if attempt < 3 {
@@ -221,7 +222,33 @@ func get(ctx context.Context, c *http.Client, url string, headers map[string]str
 		return Response{}, err
 	}
 	if resp.StatusCode >= 400 {
-		return Response{}, fmt.Errorf("HTTP %d dari %s", resp.StatusCode, url)
+		return Response{}, &HTTPError{Status: resp.StatusCode, URL: url}
 	}
 	return Response{Endpoint: url, Status: resp.StatusCode, Body: body}, nil
+}
+
+// HTTPError adalah respons >= 400 dari sumber.
+type HTTPError struct {
+	Status int
+	URL    string
+}
+
+func (e *HTTPError) Error() string { return fmt.Sprintf("HTTP %d dari %s", e.Status, e.URL) }
+
+type permanentError struct{ error }
+
+func (e permanentError) Unwrap() error { return e.error }
+
+// permanent menandai error yang tidak akan sembuh bila diulang.
+func permanent(err error) error { return permanentError{err} }
+
+// isPermanent: 4xx selain 408/429 (mis. 401 key ditolak) dan error yang ditandai
+// permanent tidak diulang, karena retry hanya membuang kuota dan waktu.
+func isPermanent(err error) bool {
+	var pe permanentError
+	if errors.As(err, &pe) {
+		return true
+	}
+	var he *HTTPError
+	return errors.As(err, &he) && he.Status >= 400 && he.Status < 500 && he.Status != 408 && he.Status != 429
 }

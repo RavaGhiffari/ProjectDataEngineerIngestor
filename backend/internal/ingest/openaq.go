@@ -17,10 +17,11 @@ type OpenAQ struct {
 	Gap     time.Duration // jeda antar request
 	// stasiun dianggap aktif bila punya data dalam ActiveWithin terakhir
 	ActiveWithin time.Duration
+	Area         Area
 }
 
-func NewOpenAQ(key string) *OpenAQ {
-	return &OpenAQ{APIKey: key, BaseURL: "https://api.openaq.org/v3", Gap: 1100 * time.Millisecond, ActiveWithin: 14 * 24 * time.Hour}
+func NewOpenAQ(key string, area Area) *OpenAQ {
+	return &OpenAQ{APIKey: key, BaseURL: "https://api.openaq.org/v3", Gap: 1100 * time.Millisecond, ActiveWithin: 14 * 24 * time.Hour, Area: area}
 }
 
 func (o *OpenAQ) ID() string { return "openaq" }
@@ -34,16 +35,31 @@ type oaqLocation struct {
 		Lat float64 `json:"latitude"`
 		Lon float64 `json:"longitude"`
 	} `json:"coordinates"`
-	DatetimeLast *struct {
-		UTC time.Time `json:"utc"`
-	} `json:"datetimeLast"`
-	Sensors []struct {
+	// OpenAQ mengganti nama field locations dari camelCase ke snake_case
+	// (Des 2026); keduanya diterima agar adapter tidak diam-diam kosong.
+	DatetimeLast      *oaqTime `json:"datetime_last"`
+	DatetimeLastCamel *oaqTime `json:"datetimeLast"`
+	Sensors           []struct {
 		ID        int64 `json:"id"`
 		Parameter struct {
 			Name  string `json:"name"`
 			Units string `json:"units"`
 		} `json:"parameter"`
 	} `json:"sensors"`
+}
+
+type oaqTime struct {
+	UTC time.Time `json:"utc"`
+}
+
+// lastSeen mengembalikan waktu data terakhir lokasi; nol bila tidak diketahui.
+func (l oaqLocation) lastSeen() time.Time {
+	for _, t := range []*oaqTime{l.DatetimeLast, l.DatetimeLastCamel} {
+		if t != nil && !t.UTC.IsZero() {
+			return t.UTC
+		}
+	}
+	return time.Time{}
 }
 
 func (o *OpenAQ) hdr() map[string]string { return map[string]string{"X-API-Key": o.APIKey} }
@@ -61,7 +77,7 @@ func (o *OpenAQ) Fetch(ctx context.Context, c *http.Client, pastDays int) ([]Res
 	if o.APIKey == "" {
 		return nil, fmt.Errorf("OPENAQ_API_KEY belum diisi")
 	}
-	locResp, err := get(ctx, c, o.BaseURL+"/locations?coordinates=-6.1754,106.8272&radius=25000&limit=100", o.hdr())
+	locResp, err := get(ctx, c, o.BaseURL+"/locations?bbox="+o.Area.openAQBBox()+"&limit=1000", o.hdr())
 	if err != nil {
 		return nil, err
 	}
@@ -74,14 +90,20 @@ func (o *OpenAQ) Fetch(ctx context.Context, c *http.Client, pastDays int) ([]Res
 	out := []Response{locResp}
 	from := time.Now().UTC().Add(-time.Duration(pastDays) * 24 * time.Hour).Truncate(time.Hour).Format("2006-01-02T15:04:05Z")
 	cutoff := time.Now().Add(-o.ActiveWithin)
+	known, sensors := 0, 0
 	for _, l := range locs.Results {
-		if l.DatetimeLast == nil || l.DatetimeLast.UTC.Before(cutoff) {
+		last := l.lastSeen()
+		if !last.IsZero() {
+			known++
+		}
+		if last.IsZero() || last.Before(cutoff) {
 			continue
 		}
 		for _, s := range l.Sensors {
 			if _, ok := openAQParams[s.Parameter.Name]; !ok || s.Parameter.Units != "µg/m³" {
 				continue
 			}
+			sensors++
 			for page := 1; ; page++ {
 				if err := o.wait(ctx); err != nil {
 					return nil, err
@@ -99,6 +121,14 @@ func (o *OpenAQ) Fetch(ctx context.Context, c *http.Client, pastDays int) ([]Res
 				}
 			}
 		}
+	}
+	// Jangan laporkan "success" dengan 0 record bila ada lokasi: itu tanda skema
+	// berubah atau semua stasiun mati, dan keduanya perlu dilihat manusia.
+	if n := len(locs.Results); n > 0 && known == 0 {
+		return nil, permanent(fmt.Errorf("%d lokasi tanpa datetime_last: skema respons locations berubah?", n))
+	}
+	if n := len(locs.Results); n > 0 && sensors == 0 {
+		return nil, permanent(fmt.Errorf("tidak ada sensor aktif (%s terakhir) dari %d lokasi", o.ActiveWithin, n))
 	}
 	return out, nil
 }

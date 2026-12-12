@@ -14,6 +14,13 @@ import (
 
 func main() {
 	cfg := config.Load()
+	warnings, err := cfg.Validate()
+	for _, w := range warnings {
+		log.Printf("config: peringatan: %s", w)
+	}
+	if err != nil {
+		log.Fatalf("config tidak valid:\n%v", err)
+	}
 	ctx := context.Background()
 
 	pool, err := db.Connect(ctx, cfg.DatabaseURL)
@@ -25,7 +32,24 @@ func main() {
 		log.Fatalf("migrate: %v", err)
 	}
 
-	runner := ingest.NewRunner(pool, ingest.NewOpenMeteo(), ingest.NewOpenAQ(cfg.OpenAQKey), ingest.NewWAQI(cfg.WAQIToken))
+	area := ingest.DefaultArea
+	if cfg.AreaBBox != "" {
+		name := cfg.AreaName
+		if name == "" {
+			name = "Custom"
+		}
+		if area, err = ingest.ParseBBox(name, cfg.AreaBBox); err != nil {
+			log.Fatalf("INGEST_BBOX: %v", err)
+		}
+	} else if cfg.AreaName != "" {
+		log.Fatalf("INGEST_AREA_NAME diisi tanpa INGEST_BBOX")
+	}
+	log.Printf("area ingestion: %s (%.4f,%.4f,%.4f,%.4f)", area.Name, area.MinLat, area.MinLon, area.MaxLat, area.MaxLon)
+
+	runner := ingest.NewRunner(pool,
+		ingest.NewOpenMeteo(area),
+		ingest.NewOpenAQ(cfg.OpenAQKey, area),
+		ingest.NewWAQI(cfg.WAQIToken, area))
 	runner.Validate = quality.NewEngine(pool).ValidatePending
 
 	log.Printf("Atmosfera backend listening on %s", cfg.HTTPAddr)

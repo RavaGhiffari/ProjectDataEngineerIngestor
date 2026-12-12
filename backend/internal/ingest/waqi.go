@@ -13,9 +13,12 @@ import (
 type WAQI struct {
 	Token   string
 	BaseURL string
+	Area    Area
 }
 
-func NewWAQI(token string) *WAQI { return &WAQI{Token: token, BaseURL: "https://api.waqi.info"} }
+func NewWAQI(token string, area Area) *WAQI {
+	return &WAQI{Token: token, BaseURL: "https://api.waqi.info", Area: area}
+}
 
 func (w *WAQI) ID() string { return "waqi" }
 
@@ -26,8 +29,8 @@ func (w *WAQI) Fetch(ctx context.Context, c *http.Client, _ int) ([]Response, er
 	if w.Token == "" {
 		return nil, fmt.Errorf("WAQI_TOKEN belum diisi")
 	}
-	// Penemuan stasiun di sekitar Jakarta, lalu feed per stasiun.
-	list, err := get(ctx, c, fmt.Sprintf("%s/map/bounds/?latlng=-6.38,106.68,-6.08,106.98&networks=all&token=%s", w.BaseURL, w.Token), nil)
+	// Penemuan stasiun di dalam Area, lalu feed per stasiun.
+	list, err := get(ctx, c, fmt.Sprintf("%s/map/bounds/?latlng=%s&networks=all&token=%s", w.BaseURL, w.Area.waqiLatLng(), w.Token), nil)
 	if err != nil {
 		return nil, fmt.Errorf("%s", w.redact(err.Error()))
 	}

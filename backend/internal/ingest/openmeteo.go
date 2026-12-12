@@ -8,12 +8,6 @@ import (
 	"time"
 )
 
-// Titik grid Jakarta (Monas). Model CAMS 0,4 derajat, jadi ini mewakili satu sel grid.
-const (
-	jakartaLat = -6.1754
-	jakartaLon = 106.8272
-)
-
 var openMeteoParams = map[string]string{
 	"pm2_5":            "pm25",
 	"pm10":             "pm10",
@@ -23,10 +17,15 @@ var openMeteoParams = map[string]string{
 	"carbon_monoxide":  "co",
 }
 
-type OpenMeteo struct{ BaseURL string }
+// OpenMeteo mengambil titik tengah Area. Model CAMS global 0,4 derajat, jadi
+// untuk area seukuran kota ini mewakili satu sel grid.
+type OpenMeteo struct {
+	BaseURL string
+	Area    Area
+}
 
-func NewOpenMeteo() *OpenMeteo {
-	return &OpenMeteo{BaseURL: "https://air-quality-api.open-meteo.com/v1/air-quality"}
+func NewOpenMeteo(area Area) *OpenMeteo {
+	return &OpenMeteo{BaseURL: "https://air-quality-api.open-meteo.com/v1/air-quality", Area: area}
 }
 
 func (o *OpenMeteo) ID() string { return "openmeteo" }
@@ -42,8 +41,9 @@ func (o *OpenMeteo) Fetch(ctx context.Context, c *http.Client, pastDays int) ([]
 		}
 		hourly += k
 	}
+	lat, lon := o.Area.Center()
 	url := fmt.Sprintf("%s?latitude=%.4f&longitude=%.4f&hourly=%s&past_days=%d&forecast_days=1&timezone=GMT",
-		o.BaseURL, jakartaLat, jakartaLon, hourly, pastDays)
+		o.BaseURL, lat, lon, hourly, pastDays)
 	r, err := get(ctx, c, url, nil)
 	if err != nil {
 		return nil, err
@@ -70,7 +70,7 @@ func (o *OpenMeteo) Normalize(resps []Response) ([]Observation, []Reject, error)
 		}
 		st := Station{
 			ExternalID: fmt.Sprintf("grid_%.2f_%.2f", doc.Latitude, doc.Longitude),
-			Name:       "Open-Meteo CAMS grid Jakarta",
+			Name:       "Open-Meteo CAMS grid " + o.Area.Name,
 			Lat:        doc.Latitude, Lon: doc.Longitude,
 		}
 		for apiName, param := range openMeteoParams {
