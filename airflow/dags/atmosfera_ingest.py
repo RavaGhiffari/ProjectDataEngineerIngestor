@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 from airflow import DAG
 from airflow.operators.python import PythonOperator
 
-BASE_URL = os.environ.get("ATMOSFERA_URL", "http://host.docker.internal:8056")
+BASE_URL = os.environ.get("ATMOSFERA_URL", "http://backend:8056")
 TOKEN = os.environ.get("INGEST_TOKEN", "")
 
 # source -> (cron, past_days)
