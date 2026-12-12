@@ -22,6 +22,10 @@ func NewRouter(pool *pgxpool.Pool, runner *ingest.Runner, ingestToken string) ht
 	})
 	r.Get("/api/pipeline/runs", listRuns(pool))
 	r.Get("/api/quality/scores", listScores(pool))
+	r.Get("/api/stations", listStations(pool))
+	r.Get("/api/observations", listObservations(pool))
+	r.Get("/api/lineage", getLineage(pool))
+	r.Get("/api/raw/{id}", getRaw(pool))
 	r.Post("/api/ingest/{source}", ingestHandler(runner, ingestToken))
 	return r
 }
