@@ -3,6 +3,7 @@ node_modules/
 dist/
 *.exe
 PRD/
+docs/
 # hasil runtime
 *.log
 __pycache__/
