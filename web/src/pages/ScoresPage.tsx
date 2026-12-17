@@ -3,8 +3,14 @@ import { useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { fetchScores, sourceLabel, type Components, type StationScore } from '../api'
-import { Card, Notice, QueryState, ScoreBadge } from '../components'
-import { SCORE_GOOD, SCORE_WARN, fmtScore, todayUTC, yesterdayUTC } from '../format'
+import { ArrowDown, ArrowUp } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { cn } from '@/lib/utils'
+import { Card, Kv, LEVEL_TEXT, Muted, Notice, QueryState, ScoreBadge } from '../components'
+import { SCORE_GOOD, SCORE_WARN, fmtScore, scoreLevel, todayUTC, yesterdayUTC } from '../format'
 
 type SortKey = 'name' | 'source' | 'score' | 'completeness' | 'freshness' | 'validity' | 'slots_invalid'
 
@@ -16,19 +22,19 @@ function ComponentRows({ c }: { c: Components }) {
     ['Consistency', c.consistency, 'belum dinilai'],
   ]
   return (
-    <div className="kv">
-      {rows.map(([label, v, note]) => (
-        <span key={label} className="contents">
-          <span>
-            {label} <small className="muted">({note})</small>
-          </span>
-          <span>
-            <ScoreBadge value={v} />
-          </span>
-        </span>
-      ))}
-    </div>
+    <Kv
+      rows={rows.map(([label, v, note]) => [
+        <>
+          {label} <span className="text-xs">({note})</span>
+        </>,
+        <ScoreBadge key="v" value={v} />,
+      ])}
+    />
   )
+}
+
+function BigScore({ value }: { value: number }) {
+  return <div className={cn('text-4xl font-semibold tabular-nums', LEVEL_TEXT[scoreLevel(value)])}>{fmtScore(value)}</div>
 }
 
 export default function ScoresPage() {
@@ -52,10 +58,12 @@ export default function ScoresPage() {
     .sort((a, b) => compare(a, b, sort.key) * (sort.asc ? 1 : -1))
 
   const header = (key: SortKey, label: string, num = false) => (
-    <th className={num ? 'num sortable' : 'sortable'} onClick={() => toggleSort(key)}>
-      {label}
-      {sort.key === key ? (sort.asc ? ' ▲' : ' ▼') : ''}
-    </th>
+    <TableHead className={num ? 'text-right' : undefined}>
+      <Button variant="ghost" size="sm" className={cn('h-7 px-2', num ? '-mr-2' : '-ml-2')} onClick={() => toggleSort(key)}>
+        {label}
+        {sort.key === key && (sort.asc ? <ArrowUp /> : <ArrowDown />)}
+      </Button>
+    </TableHead>
   )
 
   const chartData = (data?.sources ?? []).map((s) => ({
@@ -68,17 +76,19 @@ export default function ScoresPage() {
 
   return (
     <>
-      <div className="page-head">
-        <h2>Trust score</h2>
-        <label>
-          Tanggal (UTC){' '}
-          <input
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="text-xl font-semibold">Trust score</h2>
+        <div className="flex items-center gap-2">
+          <Label htmlFor="score-date">Tanggal (UTC)</Label>
+          <Input
+            id="score-date"
             type="date"
+            className="w-auto"
             value={date}
             max={todayUTC()}
             onChange={(e) => e.target.value && setParams({ date: e.target.value })}
           />
-        </label>
+        </div>
       </div>
 
       <QueryState isLoading={isLoading} error={error} />
@@ -91,84 +101,95 @@ export default function ScoresPage() {
 
       {data?.dataset && (
         <>
-          <div className="grid">
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(260px,1fr))] gap-4">
             <Card title="Dataset">
-              <div className={`big-score level-${levelClass(data.dataset.score)}`}>{fmtScore(data.dataset.score)}</div>
+              <BigScore value={data.dataset.score} />
               <ComponentRows c={data.dataset} />
-              <p className="muted small">
+              <Muted>
                 Aturan {data.rules_version} · rata-rata antar sumber · hijau ≥ {SCORE_GOOD}, kuning ≥ {SCORE_WARN}
-              </p>
+              </Muted>
             </Card>
             {data.sources.map((s) => (
               <Card key={s.source} title={sourceLabel(s.source)}>
-                <div className={`big-score level-${levelClass(s.score)}`}>{fmtScore(s.score)}</div>
+                <BigScore value={s.score} />
                 <ComponentRows c={s} />
               </Card>
             ))}
           </div>
 
-          <section className="card">
-            <h3>Perbandingan sumber</h3>
-            <div className="chart">
-              <ResponsiveContainer width="100%" height={280}>
-                <BarChart data={chartData}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
-                  <XAxis dataKey="name" stroke="var(--text)" />
-                  <YAxis domain={[0, 100]} stroke="var(--text)" />
-                  <Tooltip contentStyle={{ background: 'var(--bg)', border: '1px solid var(--border)' }} />
-                  <Legend />
-                  <Bar dataKey="Skor" fill="var(--accent)" />
-                  <Bar dataKey="Completeness" fill="#3b82f6" />
-                  <Bar dataKey="Freshness" fill="#14b8a6" />
-                  <Bar dataKey="Validity" fill="#f59e0b" />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          </section>
+          <Card title="Perbandingan sumber">
+            <ResponsiveContainer width="100%" height={280}>
+              <BarChart data={chartData}>
+                <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
+                <XAxis dataKey="name" stroke="var(--muted-foreground)" fontSize={12} />
+                <YAxis domain={[0, 100]} stroke="var(--muted-foreground)" fontSize={12} />
+                <Tooltip
+                  cursor={{ fill: 'var(--muted)' }}
+                  contentStyle={{
+                    background: 'var(--popover)',
+                    color: 'var(--popover-foreground)',
+                    border: '1px solid var(--border)',
+                    borderRadius: 8,
+                    fontSize: 12,
+                  }}
+                />
+                <Legend wrapperStyle={{ fontSize: 12 }} />
+                <Bar dataKey="Skor" fill="var(--brand)" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="Completeness" fill="#3b82f6" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="Freshness" fill="#14b8a6" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="Validity" fill="#f59e0b" radius={[4, 4, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          </Card>
 
-          <div className="toolbar">
-            <h3>Stasiun ({stations.length})</h3>
-            <input placeholder="Cari stasiun / sumber…" value={filter} onChange={(e) => setFilter(e.target.value)} />
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h3 className="text-base font-semibold">Stasiun ({stations.length})</h3>
+            <Input
+              className="w-64"
+              placeholder="Cari stasiun / sumber…"
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+            />
           </div>
-          <table>
-            <thead>
-              <tr>
-                {header('name', 'Stasiun')}
-                {header('source', 'Sumber')}
-                {header('score', 'Skor', true)}
-                {header('completeness', 'Completeness', true)}
-                {header('freshness', 'Freshness', true)}
-                {header('validity', 'Validity', true)}
-                <th className="num">Slot terisi</th>
-                {header('slots_invalid', 'Slot invalid', true)}
-              </tr>
-            </thead>
-            <tbody>
-              {stations.map((s) => (
-                <tr key={s.station_id}>
-                  <td>{s.name || <span className="muted">#{s.station_id}</span>}</td>
-                  <td>{sourceLabel(s.source)}</td>
-                  <td className="num">
-                    <ScoreBadge value={s.score} />
-                  </td>
-                  <td className="num">{fmtScore(s.completeness)}</td>
-                  <td className="num">{fmtScore(s.freshness)}</td>
-                  <td className="num">{fmtScore(s.validity)}</td>
-                  <td className="num">
-                    {s.slots_filled}/{s.slots_expected}
-                  </td>
-                  <td className="num">{s.slots_invalid}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <div className="rounded-xl ring-1 ring-foreground/10">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  {header('name', 'Stasiun')}
+                  {header('source', 'Sumber')}
+                  {header('score', 'Skor', true)}
+                  {header('completeness', 'Completeness', true)}
+                  {header('freshness', 'Freshness', true)}
+                  {header('validity', 'Validity', true)}
+                  <TableHead className="text-right">Slot terisi</TableHead>
+                  {header('slots_invalid', 'Slot invalid', true)}
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {stations.map((s) => (
+                  <TableRow key={s.station_id}>
+                    <TableCell>{s.name || <span className="text-muted-foreground">#{s.station_id}</span>}</TableCell>
+                    <TableCell>{sourceLabel(s.source)}</TableCell>
+                    <TableCell className="text-right">
+                      <ScoreBadge value={s.score} />
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums">{fmtScore(s.completeness)}</TableCell>
+                    <TableCell className="text-right tabular-nums">{fmtScore(s.freshness)}</TableCell>
+                    <TableCell className="text-right tabular-nums">{fmtScore(s.validity)}</TableCell>
+                    <TableCell className="text-right tabular-nums">
+                      {s.slots_filled}/{s.slots_expected}
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums">{s.slots_invalid}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
         </>
       )}
     </>
   )
 }
-
-const levelClass = (v: number) => (v >= SCORE_GOOD ? 'good' : v >= SCORE_WARN ? 'warn' : 'bad')
 
 function compare(a: StationScore, b: StationScore, key: SortKey): number {
   if (key === 'name' || key === 'source') return a[key].localeCompare(b[key])

@@ -1,7 +1,11 @@
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { fetchRuns, sourceLabel, type Run } from '../api'
-import { Card, Notice, QueryState, StatusBadge } from '../components'
+import { Button } from '@/components/ui/button'
+import { Label } from '@/components/ui/label'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { Card, Kv, Notice, PageHead, QueryState, StatusBadge } from '../components'
 import { fmtDateTime, fmtDuration } from '../format'
 
 interface SourceSummary {
@@ -52,13 +56,10 @@ export default function PipelinePage() {
 
   return (
     <>
-      <div className="page-head">
-        <h2>Pipeline</h2>
-        <span className="muted">
-          {isFetching ? 'memperbarui…' : dataUpdatedAt ? `diperbarui ${fmtDateTime(new Date(dataUpdatedAt).toISOString())}` : ''}
-          {' · otomatis tiap 30 detik'}
-        </span>
-      </div>
+      <PageHead title="Pipeline">
+        {isFetching ? 'memperbarui…' : dataUpdatedAt ? `diperbarui ${fmtDateTime(new Date(dataUpdatedAt).toISOString())}` : ''}
+        {' · otomatis tiap 30 detik'}
+      </PageHead>
 
       <QueryState isLoading={isLoading} error={error} />
 
@@ -67,26 +68,24 @@ export default function PipelinePage() {
       )}
 
       {summaries.length > 0 && (
-        <div className="grid">
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(260px,1fr))] gap-4">
           {summaries.map((s) => (
             <Card key={s.source} title={sourceLabel(s.source)}>
-              <div className="kv">
-                <span>Run terakhir</span>
-                <span>
-                  <StatusBadge status={s.last.status} />
-                </span>
-                <span>Waktu</span>
-                <span>{fmtDateTime(s.last.started_at)}</span>
-                <span>Success rate</span>
-                <span>
-                  {s.successRate == null ? '–' : `${s.successRate.toFixed(0)}%`}{' '}
-                  <small className="muted">({s.finished} run)</small>
-                </span>
-                <span>Record masuk</span>
-                <span>{s.recordsIn.toLocaleString('id-ID')}</span>
-                <span>Record ditolak</span>
-                <span>{s.rejected.toLocaleString('id-ID')}</span>
-              </div>
+              <Kv
+                rows={[
+                  ['Run terakhir', <StatusBadge key="status" status={s.last.status} />],
+                  ['Waktu', fmtDateTime(s.last.started_at)],
+                  [
+                    'Success rate',
+                    <>
+                      {s.successRate == null ? '–' : `${s.successRate.toFixed(0)}%`}{' '}
+                      <span className="text-xs text-muted-foreground">({s.finished} run)</span>
+                    </>,
+                  ],
+                  ['Record masuk', s.recordsIn.toLocaleString('id-ID')],
+                  ['Record ditolak', s.rejected.toLocaleString('id-ID')],
+                ]}
+              />
             </Card>
           ))}
         </div>
@@ -94,60 +93,74 @@ export default function PipelinePage() {
 
       {runs.length > 0 && (
         <>
-          <div className="toolbar">
-            <label>
-              Sumber{' '}
-              <select value={source} onChange={(e) => setSource(e.target.value)}>
-                <option value="all">Semua</option>
+          <div className="flex items-center gap-2">
+            <Label htmlFor="pipeline-source">Sumber</Label>
+            <Select value={source} onValueChange={setSource}>
+              <SelectTrigger id="pipeline-source" className="min-w-40">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">Semua</SelectItem>
                 {summaries.map((s) => (
-                  <option key={s.source} value={s.source}>
+                  <SelectItem key={s.source} value={s.source}>
                     {sourceLabel(s.source)}
-                  </option>
+                  </SelectItem>
                 ))}
-              </select>
-            </label>
+              </SelectContent>
+            </Select>
           </div>
-          <table>
-            <thead>
-              <tr>
-                <th>#</th>
-                <th>Sumber</th>
-                <th>Mulai</th>
-                <th>Durasi</th>
-                <th>Status</th>
-                <th className="num">Masuk</th>
-                <th className="num">Ditolak</th>
-                <th>Error</th>
-              </tr>
-            </thead>
-            <tbody>
-              {shown.map((r) => (
-                <tr key={r.id}>
-                  <td className="muted">{r.id}</td>
-                  <td>{sourceLabel(r.source)}</td>
-                  <td>{fmtDateTime(r.started_at)}</td>
-                  <td>{fmtDuration(r.started_at, r.finished_at)}</td>
-                  <td>
-                    <StatusBadge status={r.status} />
-                  </td>
-                  <td className="num">{r.records_in.toLocaleString('id-ID')}</td>
-                  <td className="num">{r.records_rejected.toLocaleString('id-ID')}</td>
-                  <td className="error-cell">
-                    {r.error &&
-                      (expanded === r.id ? (
-                        <button className="link" onClick={() => setExpanded(null)}>
-                          <pre>{r.error}</pre>
-                        </button>
-                      ) : (
-                        <button className="link" onClick={() => setExpanded(r.id)}>
-                          lihat error
-                        </button>
-                      ))}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <div className="rounded-xl ring-1 ring-foreground/10">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>#</TableHead>
+                  <TableHead>Sumber</TableHead>
+                  <TableHead>Mulai</TableHead>
+                  <TableHead>Durasi</TableHead>
+                  <TableHead>Status</TableHead>
+                  <TableHead className="text-right">Masuk</TableHead>
+                  <TableHead className="text-right">Ditolak</TableHead>
+                  <TableHead>Error</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {shown.map((r) => (
+                  <TableRow key={r.id} className="align-top">
+                    <TableCell className="text-muted-foreground">{r.id}</TableCell>
+                    <TableCell>{sourceLabel(r.source)}</TableCell>
+                    <TableCell>{fmtDateTime(r.started_at)}</TableCell>
+                    <TableCell>{fmtDuration(r.started_at, r.finished_at)}</TableCell>
+                    <TableCell>
+                      <StatusBadge status={r.status} />
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums">{r.records_in.toLocaleString('id-ID')}</TableCell>
+                    <TableCell className="text-right tabular-nums">
+                      {r.records_rejected.toLocaleString('id-ID')}
+                    </TableCell>
+                    <TableCell className="max-w-md whitespace-normal">
+                      {r.error && (
+                        <div className="flex flex-col items-start gap-1">
+                          <Button
+                            variant="link"
+                            size="sm"
+                            className="h-auto p-0"
+                            onClick={() => setExpanded(expanded === r.id ? null : r.id)}
+                          >
+                            {expanded === r.id ? 'sembunyikan error' : 'lihat error'}
+                          </Button>
+                          {expanded === r.id && (
+                            <pre className="w-full overflow-x-auto rounded-md bg-muted p-2 font-mono text-xs whitespace-pre-wrap text-bad">
+                              {r.error}
+                            </pre>
+                          )}
+                        </div>
+                      )}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
         </>
       )}
     </>
